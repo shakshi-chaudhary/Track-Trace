@@ -1,0 +1,95 @@
+from machine import Pin, PWM
+import time
+
+# === Motor driver pins ===
+AIN1 = Pin(10, Pin.OUT)
+AIN2 = Pin(11, Pin.OUT)
+PWMA = PWM(Pin(12))   # Left motor PWM
+
+BIN1 = Pin(13, Pin.OUT)
+BIN2 = Pin(14, Pin.OUT)
+PWMB = PWM(Pin(15))   # Right motor PWM
+
+# Set PWM frequency
+PWMA.freq(1000)
+PWMB.freq(1000)
+
+# === IR sensor pins ===
+IR_pins = [
+    Pin(2, Pin.IN),  # Leftmost
+    Pin(3, Pin.IN),  # IR2
+    Pin(4, Pin.IN),  # IR3
+    Pin(5, Pin.IN),  # IR4
+    Pin(6, Pin.IN)   # Rightmost
+]
+
+# === Motor control ===
+def set_left_motor(speed):
+    if speed > 0:
+        AIN1.value(1)
+        AIN2.value(0)
+    else:
+        AIN1.value(0)
+        AIN2.value(1)
+    PWMA.duty_u16(min(abs(speed), 65535))
+
+def set_right_motor(speed):
+    if speed > 0:
+        BIN1.value(1)
+        BIN2.value(0)
+    else:
+        BIN1.value(0)
+        BIN2.value(1)
+    PWMB.duty_u16(min(abs(speed), 65535))
+
+def stop():
+    PWMA.duty_u16(0)
+    PWMB.duty_u16(0)
+
+# === PID parameters ===
+Kp = 18000   # proportional
+Kd = 5000    # derivative
+Ki = 0       # integral (optional, start with 0)
+
+# === Speed settings ===
+BASE_SPEED = 22000   # forward speed
+MAX_SPEED = 40000    # max PWM
+
+last_error = 0
+integral = 0
+
+def read_sensors():
+    """Read IR sensors (returns weighted error for PID)."""
+    values = [1 - pin.value() for pin in IR_pins]  
+    # IR: 0=white, 1=black → we invert so black=1
+    weights = [-2, -1, 0, 1, 2]  
+    total = sum(values)
+    if total == 0:
+        return None  # no line detected
+    error = sum(w * v for w, v in zip(weights, values)) / total
+    return error
+
+# === Main loop ===
+while True:
+    error = read_sensors()
+    if error is None:
+        stop()   # Lost line → stop
+        continue
+
+    # PID calculations
+    derivative = error - last_error
+    control = int(Kp * error + Kd * derivative + Ki * integral)
+
+    left_speed = BASE_SPEED - control
+    right_speed = BASE_SPEED + control
+
+    # clamp speed
+    left_speed = max(0, min(MAX_SPEED, left_speed))
+    right_speed = max(0, min(MAX_SPEED, right_speed))
+
+    # drive motors
+    set_left_motor(left_speed)
+    set_right_motor(right_speed)
+
+    last_error = error
+    time.sleep(0.01)
