@@ -1,0 +1,85 @@
+from machine import Pin, PWM
+import time
+
+# === Motor driver pins ===
+AIN1 = Pin(10, Pin.OUT)
+AIN2 = Pin(11, Pin.OUT)
+PWMA = PWM(Pin(12))  # Left motor PWM
+
+BIN1 = Pin(13, Pin.OUT)
+BIN2 = Pin(14, Pin.OUT)
+PWMB = PWM(Pin(15))  # Right motor PWM
+
+PWMA.freq(1000)
+PWMB.freq(1000)
+
+# === IR sensor pins ===
+IR_pins = [2, 3, 4, 5, 6]  # Leftmost to Rightmost
+IR_sensors = [Pin(pin, Pin.IN) for pin in IR_pins]
+
+# === Motor control ===
+def set_left_motor(speed):
+    if speed >= 0:
+        AIN1.value(1)
+        AIN2.value(0)
+    else:
+        AIN1.value(0)
+        AIN2.value(1)
+    PWMA.duty_u16(min(abs(speed), 65535))
+
+def set_right_motor(speed):
+    if speed >= 0:
+        BIN1.value(1)
+        BIN2.value(0)
+    else:
+        BIN1.value(0)
+        BIN2.value(1)
+    PWMB.duty_u16(min(abs(speed), 65535))
+
+# === PID parameters ===
+Kp = 12000   # proportional gain
+Kd = 8000    # derivative gain
+Ki = 0       # integral (not used here)
+
+base_speed = 28000  # forward speed (adjust as needed)
+last_error = 0
+integral = 0
+
+# Sensor weights for line position
+weights = [-2, -1, 0, 1, 2]
+
+def read_line_position():
+    values = [1 - s.value() for s in IR_sensors]  
+    # (Assumes 0=white, 1=black)
+    
+    total = sum(values)
+    if total == 0:
+        return None  # Line lost
+    
+    pos = sum(w * v for w, v in zip(weights, values)) / total
+    return pos
+
+# === Main loop ===
+while True:
+    pos = read_line_position()
+    
+    if pos is None:
+        # Line lost → stop motors
+        set_left_motor(0)
+        set_right_motor(0)
+        continue
+    
+    # PID error correction
+    error = pos
+    derivative = error - last_error
+    correction = Kp * error + Kd * derivative + Ki * integral
+    
+    left_speed = base_speed - correction
+    right_speed = base_speed + correction
+    
+    # Send to motors
+    set_left_motor(int(left_speed))
+    set_right_motor(int(right_speed))
+    
+    last_error = error
+    time.sleep(0.01)
