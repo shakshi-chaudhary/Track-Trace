@@ -1,0 +1,119 @@
+from machine import Pin, PWM
+import time
+
+# =====================
+# Motor Driver Setup
+# =====================
+AIN1 = Pin(10, Pin.OUT)
+AIN2 = Pin(11, Pin.OUT)
+PWMA = PWM(Pin(12))  # Left motor PWM
+
+BIN1 = Pin(13, Pin.OUT)
+BIN2 = Pin(14, Pin.OUT)
+PWMB = PWM(Pin(15))  # Right motor PWM
+
+# Set PWM frequency
+PWMA.freq(1000)
+PWMB.freq(1000)
+
+# =====================
+# IR Sensor Setup
+# =====================
+# 5 sensors: GP2 -> GP6
+IR_PINS = [2, 3, 4, 5, 6]  # Leftmost to Rightmost
+IR_SENSORS = [Pin(pin, Pin.IN) for pin in IR_PINS]
+
+# =====================
+# Motor Control Functions
+# =====================
+def set_left_motor(speed):
+    """Control left motor with signed speed (-65535 to 65535)."""
+    if speed >= 0:
+        AIN1.value(1)
+        AIN2.value(0)
+    else:
+        AIN1.value(0)
+        AIN2.value(1)
+    PWMA.duty_u16(min(abs(speed), 65535))
+
+def set_right_motor(speed):
+    """Control right motor with signed speed (-65535 to 65535)."""
+    if speed >= 0:
+        BIN1.value(1)
+        BIN2.value(0)
+    else:
+        BIN1.value(0)
+        BIN2.value(1)
+    PWMB.duty_u16(min(abs(speed), 65535))
+
+def stop_motors():
+    """Stop both motors."""
+    set_left_motor(0)
+    set_right_motor(0)
+
+# =====================
+# PID Control Parameters
+# =====================
+Kp = 14000   # Proportional gain
+Kd = 9000    # Derivative gain
+Ki = 0       # Integral gain (not used)
+
+BASE_SPEED = 30000  # Forward speed (adjust as needed)
+last_error = 0
+integral = 0
+
+# Sensor position weights: Leftmost=-2, ..., Rightmost=+2
+WEIGHTS = [-2, -1, 0, 1, 2]
+
+# =====================
+# Line Position Function
+# =====================
+def read_line_position():
+    """
+    Reads IR sensors and calculates line position.
+    Returns:
+      -2 (far left), -1 (slightly left), 0 (center),
+      +1 (slightly right), +2 (far right),
+      None if no line detected.
+    """
+    values = [1 - s.value() for s in IR_SENSORS]  
+    # Assumes: 0 = white, 1 = black line
+
+    total = sum(values)
+    if total == 0:
+        return None  # No line detected
+
+    pos = sum(w * v for w, v in zip(WEIGHTS, values)) / total
+    return pos
+
+# =====================
+# Main Loop
+# =====================
+print("Line follower started...")
+
+while True:
+    pos = read_line_position()
+
+    if pos is None:
+        # If line is lost, stop
+        stop_motors()
+        continue
+
+    # --- PID Control ---
+    error = pos
+    derivative = error - last_error
+    correction = Kp * error + Kd * derivative + Ki * integral
+
+    # Adjust motor speeds
+    left_speed = BASE_SPEED - correction
+    right_speed = BASE_SPEED + correction
+
+    # Apply motor control
+    set_left_motor(int(left_speed))
+    set_right_motor(int(right_speed))
+
+    # Update error for next loop
+    last_error = error
+
+    # Small delay for stability
+    time.sleep(0.01)
